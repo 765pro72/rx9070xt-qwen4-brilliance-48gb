@@ -86,9 +86,11 @@ All completed variants passed greedy output match (`True`). Only zero-loss winne
 
 | Profile ID | Model | Physical KV | Auto-Compact (DSH) | Vision |
 | --- | --- | --- | --- | --- |
-| `qwen4-256k-fast` (default) | Unbound v1.4 (`IQ4R-V4` + `DFlash2`) | `262,144` `i8` pure-VRAM | **`208K`** (`278528`) | Native (`mm-max-patches: 4096`) |
-| `qwen4-chat` | OpenUncensored (`IQ4R-V4` + `DFlash2`) | `262,144` `i8` pure-VRAM | **`208K`** (`278528`) | Native (`mm-max-patches: 4096`) |
-| `qwen4-512k-long` | Unbound v1.4 (`IQ4R-V4` + `DFlash2`) | `524,288` `i8` pure-VRAM | **`448K`** (`524288`) | Native (`mm-max-patches: 4096`) |
+| `qwen4-256k-fast` (default) | Unbound v1.4 (`IQ4R-V4` + `DFlash2`) | `262,144` `i8` pure-VRAM | **`208K`** (`contextWindow: 278528`) | Native (`mm-max-patches: 4096`) |
+| `qwen4-chat` | OpenUncensored (`IQ4R-V4` + `DFlash2`) | `262,144` `i8` pure-VRAM | **`208K`** (`contextWindow: 278528`) | Native (`mm-max-patches: 4096`) |
+| `qwen4-512k-long` | Unbound v1.4 (`IQ4R-V4` + `DFlash2`) | `524,288` `i8` pure-VRAM | **`448K`** (`contextWindow: 524288`) | Native (`mm-max-patches: 4096`) |
+
+> **DSH NEXT compaction formula**: `trigger = floor(min(contextWindow * 0.8, contextWindow - 65536))` — setting `contextWindow: 278528` triggers compaction cleanly at **`212,992` (`208K`)**, leaving `48K` output headroom inside the physical `262,144` KV cache (`524288` triggers at `458,752` = `448K`).
 
 ---
 
@@ -122,7 +124,7 @@ See [`docs/COMFYUI_ROCM721_9070XT.md`](docs/COMFYUI_ROCM721_9070XT.md) for our u
 ## 中文速览
 
 单卡 **RX 9070 XT 16GB + 48GB DDR4-3600 + Win11 + Brilliance `v2026.12.18-r2`** 实战优化总结：
-- **速度跃迁**：骑车鹈鹕 SVG 从最初 `47.9 tok/s` (`87s`) 一路优化到 **`272.7 tok/s` (`14.09s`)**，高重复代码峰值 **`360.98 tok/s`**，单步最好 **`10.34 ms`**，30K 冷预填充 **`9,621 tok/s`**。
+- **速度跃迁**：骑车鹈鹕 SVG 从最初 `47.9 tok/s` (`87s`) 一路优化到 **`272.7 tok/s` (`14.09s`)**，单步最好 **`10.05 ms`**；8,192 tok 长代码实测实时解码 **`392 tok/s`（曲线破 `400`，全程均速 `~328 tok/s`）**，30.6K 冷预填充 **`9,621.3 tok/s`**，重桌面 `9.95 GiB` 下实跑 **`210K`（`210,772 / 262,216`）深上下文仍稳 `116 tok/s` 实时（峰值 `~135`，`0` dropped）**。
 - **架构升级**：全系升级为 **256K / 512K 纯显存 `i8 KV` + 原生视觉**，自动压缩线从 `72K` 拉高到 **`208K`**（`512K` 档 `448K`），并开启 **`3.00 GiB` 内存多对话前缀缓存**（切回旧对话 `3.16s → 0.44s`）。
 - **零降智验证**：5 组 A/B 实测证明当前配置本身就是综合最优（保留 `I mover` 动态借调 + `DFlash2` 耦合无损验证）。
 
