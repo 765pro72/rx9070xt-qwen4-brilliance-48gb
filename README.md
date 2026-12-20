@@ -1,0 +1,102 @@
+﻿# RX 9070 XT 16GB + 48GB RAM + Brilliance `v2026.12.18-r2` (Qwen4-35B-A3B)
+
+> **Windows 11 Local LLM Engineering Showcase** — Pushing a single **AMD Radeon RX 9070 XT 16GB (`gfx1201`)** + **48GB DDR4-3600** + **i5-14600K** running **Qwen4-35B-A3B Unbound v1.4 (`IQ4R-V4` + `DFlash2`)** to **242–361 tok/s** decode, **10.34 ms/step** best step latency, **9,621 tok/s** 30K cold prefill, and **256K / 512K pure-VRAM `i8` KV cache** with **0 warnings** and **0 intelligence loss**.
+
+![Brilliance Win11 Control Dashboard](screenshots/01_router_control_dashboard.png)
+
+![Radiance Live Telemetry](screenshots/02_radiance_live_telemetry.png)
+
+![Radiance Performance Chart](screenshots/02b_radiance_performance_chart.png)
+
+---
+
+## Hardware & Software Stack
+
+| Component | Spec |
+| --- | --- |
+| **GPU** | AMD Radeon RX 9070 XT 16GB (`gfx1201`, Adrenalin `26.12.1`) |
+| **iGPU** | Intel UHD Graphics 770 (browsers / QQ / netdisk offloaded) |
+| **CPU** | Intel Core i5-14600K (Qwen4 pinned to 6 P-cores `0x555`, `AboveNormal`) |
+| **RAM** | 47.72 GiB DDR4-3600 (4× genuine Micron 8Gb Rev.E C9, symmetric 24G+24G dual-channel) |
+| **OS** | Windows 11 Enterprise 26H2 (Build 26300), MPO disabled (`OverlayTestMode=5`) |
+| **Engine** | [Brilliance](https://github.com/adamczhang/Brilliance) `v2026.12.18-r2` (`libr4d_qwen4`, `BRILLIANCE_COPY_KERNELS=1`, `BRILLIANCE_EVENT_SPIN=1`, `BRILLIANCE_PRIORITY=above`) |
+| **Models** | `Qwen4-35B-A3B` Unbound v1.4 (`IQ4R-V4` + `DFlash2`) & OpenUncensored (`qwen4-chat`) |
+
+---
+
+## Verified Benchmark Progression (`qwen4-256k-fast`, Pure-VRAM 256K `i8` KV)
+
+Same `4096 tok` streaming SVG Pelican prompt across real-world desktop troubleshooting:
+
+| Stage | State | Decode Speed | Total Time | VRAM Experts | `I mover` Slab |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Before | 32GB-era `host-pool=10G`, `RAM store 2.03 GiB`, VRAM contention | `47.9 tok/s` | `87.03 s` | `2,360` (`3.50 GiB`) | `0` |
+| + 48GB zero-copy | `weights-disk-tier: false`, `host-pool=13G` (background headless Chrome using `3.85 GiB`) | `113.8 tok/s` | `36.63 s` | `1,496` (`2.22 GiB`) | `0` |
+| + VRAM reclaimed | Background headless test exited, `AboveNormal` priority | `195.5 tok/s` | `21.79 s` | `3,769` (`5.60 GiB`) | `2,266` |
+| **Final (`0` warnings)** | **`gpu-headroom=896 MiB`, `prefix-cache=3072 MiB`, `BRILLIANCE_EVENT_SPIN=1`, clean `I link=48.7 GB/s`** | **`272.7 tok/s`** | **`14.09 s`** | **`3,792` (`5.63 GiB`)** | **`2,289` + `2.66 GiB` KV loan** |
+
+Peak verified runs on `v2026.12.18-r2` + 48GB DDR4-3600:
+- **Pure code (2048 tok, high repeat)**: **`360.98 eng / 335.93 wall tok/s`** (`75.4%` draft accept, `13.76 ms/step`)
+- **Pure code (HTTP server w/ tests, 2048 tok)**: **`242.1 tok/s`** (`TTFT 0.42s`, `8.88s`)
+- **SVG Pelican (3812 tok)**: **`272.7 tok/s`** (`TTFT 0.12s`, `14.09s`, **`best_ms=10.34 ms / avg_ms=12.76 ms`**)
+- **30.6K Cold Prefill**: **`9,621.3 tok/s`** (`3.86 s`)
+- **128K Deep Context (`127,539 tok`)**: **`8,501.4 tok/s`** prefill (`17.45 s`), **`104.43 tok/s`** decode
+- **In-RAM Multi-Conversation Prefix Cache (`prefix-cache-mib: 3072`)**: `6,587 tok` cold `3.16s` → switch away → switch back **`0.44s`** (`6,144 cached_tokens`, **`7.1×` faster**)
+- **Old Weight (`qwen4-chat`, OpenUncensored 256K)**: **`177.6 tok/s`** cold 1st-turn `xhigh` reasoning (`23.92s`, `best=12.35 ms`, `0 warnings`)
+
+---
+
+## 5-Variant Zero-Loss A/B Sweep (`qwen4-256k-fast`)
+
+All completed variants passed greedy output match (`True`). Only zero-loss winners were kept:
+
+| Variant | `29.4K` Prefill | `CODE_1536` | `PELICAN_2048` | `best / avg ms` | Verdict |
+| --- | ---: | ---: | ---: | ---: | --- |
+| **`A_baseline` (current prod)** | `9.14 s` | `140.2 tok/s` | **`196.0 tok/s`** | **`15.12 / 26.47`** | **✅ Winner (kept)** |
+| `B_sdma` (`BRILLIANCE_SDMA=1`) | `7.89 s` | `148.7 tok/s` | `162.0 tok/s` (`-17%`) | `17.30 / 28.25` | ❌ Slower decode + SDMA risk |
+| `C_draft_vram` | — | — | — | — | ❌ Rejected (DFlash2 has no routed MoE head) |
+| `D_draft_agg` (`stop=0.55, min=3, suffix=4`) | `8.48 s` | `131.5 tok/s` | `149.5 tok/s` (`-24%`) | `18.86 / 31.29` | ❌ Longer low-conf drafts hurt |
+| `E_static_noncoh` (`deterministic: true`) | `9.48 s` | `93.3 tok/s` (`-33%`) | `46.9 tok/s` (`-76%`) | `45.79 / 69.91` | ❌ Disables `I mover` `2.66 GiB` KV loan |
+
+---
+
+## Clean 3-Tier Architecture (Native Vision, Zero Disk KV Swap)
+
+| Profile ID | Model | Physical KV | Auto-Compact (DSH) | Vision |
+| --- | --- | --- | --- | --- |
+| `qwen4-256k-fast` (default) | Unbound v1.4 (`IQ4R-V4` + `DFlash2`) | `262,144` `i8` pure-VRAM | **`208K`** (`278528`) | Native (`mm-max-patches: 4096`) |
+| `qwen4-chat` | OpenUncensored (`IQ4R-V4` + `DFlash2`) | `262,144` `i8` pure-VRAM | **`208K`** (`278528`) | Native (`mm-max-patches: 4096`) |
+| `qwen4-512k-long` | Unbound v1.4 (`IQ4R-V4` + `DFlash2`) | `524,288` `i8` pure-VRAM | **`448K`** (`524288`) | Native (`mm-max-patches: 4096`) |
+
+---
+
+## Upstream Feedback & Bugs Filed
+
+- **[Issue #39](https://github.com/adamczhang/Brilliance/issues/39#issuecomment-7883271938)**: Posted `RX 9070 XT` + `48GB` + `Adrenalin 26.12.1` + `v2026.12.18-r2` control data point (0 `hipError`, 0 `0xD1` BSODs).
+- **[Issue #46](https://github.com/adamczhang/Brilliance/issues/46)**: Found and reported two Windows bugs blocking `--prefix-cache-save` reload:
+  1. `win/os/os_win32.cpp:713` (`owner_only_file`): elevated Administrator files default to `BUILTIN\Administrators`, failing `EqualSid(owner, TokenUser)`.
+  2. `core/mem/prefix_file.cpp:420`: `::open()` omits `O_BINARY` on Windows, hitting premature EOF on `0x1A` inside binary KV cache files.
+
+## Bonus: Native Windows ROCm 7.2.1 Anime Generation (ComfyUI)
+
+See [`docs/COMFYUI_ROCM721_9070XT.md`](docs/COMFYUI_ROCM721_9070XT.md) for our uncensored `Anima Turbo v1.2b` (`12.1s` cold @ `1024×1024`) + `WAI Illustrious v17` (`18.0s` cold / `3.82 it/s`) setup on the same RX 9070 XT (key gotcha: keep `PYTORCH_TUNABLEOP_ENABLED=0` on ROCm 7.2.1 Windows to avoid `WanVAE` hangs).
+
+---
+
+## Repository Contents
+
+- [`configs/`](configs/) — Verified `radiance-256k.yaml`, `radiance-chat-256k.yaml`, `radiance-512k.yaml`
+- [`scripts/brilliance_router.py`](scripts/brilliance_router.py) — Auto-swap router with dynamic VRAM headroom, 48GB host budget, P-core pinning, game auto-yield & Chinese dashboard
+- [`scripts/IGPU-GUARD.ps1`](scripts/IGPU-GUARD.ps1) — Auto-locks heavy non-whitelisted apps to Intel iGPU (keeps IME/shell/Antigravity native on RX 9070 XT)
+- [`scripts/START-BRILLIANCE.bat`](scripts/START-BRILLIANCE.bat) & [`scripts/run_igpu_guard_silent.vbs`](scripts/run_igpu_guard_silent.vbs) — Clean launcher & zero-flash silent logon wrapper
+- [`screenshots/`](screenshots/) — Live control dashboard & Radiance telemetry screenshots
+
+---
+
+## 中文速览
+
+单卡 **RX 9070 XT 16GB + 48GB DDR4-3600 + Win11 + Brilliance `v2026.12.18-r2`** 实战优化总结：
+- **速度跃迁**：骑车鹈鹕 SVG 从最初 `47.9 tok/s` (`87s`) 一路优化到 **`272.7 tok/s` (`14.09s`)**，高重复代码峰值 **`360.98 tok/s`**，单步最好 **`10.34 ms`**，30K 冷预填充 **`9,621 tok/s`**。
+- **架构升级**：全系升级为 **256K / 512K 纯显存 `i8 KV` + 原生视觉**，自动压缩线从 `72K` 拉高到 **`208K`**（`512K` 档 `448K`），并开启 **`3.00 GiB` 内存多对话前缀缓存**（切回旧对话 `3.16s → 0.44s`）。
+- **零降智验证**：5 组 A/B 实测证明当前配置本身就是综合最优（保留 `I mover` 动态借调 + `DFlash2` 耦合无损验证）。
+
