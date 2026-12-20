@@ -6,6 +6,8 @@
 
 ![Radiance Live Mid-Decode Telemetry — 392 tok/s (English)](screenshots/02c_radiance_live_392tps_english.png)
 
+![Radiance 1m Zoom Sustained Plateau — 196 tok/s live / 100% accept / 6.43 tok/step (desktop 9.95 GiB VRAM)](screenshots/02d_radiance_1m_plateau_english.png)
+
 ![Brilliance Win11 Control Dashboard](screenshots/01_router_control_dashboard.png)
 
 ---
@@ -59,6 +61,10 @@ Most 16GB local deployments look fast at 4K–8K tokens, then collapse to single
 | **Hybrid linear attention (DeltaNet) + zero-copy pinned experts** | **`RAM store 0 B`**, **`0 B` disk** (`weights-disk-tier: false`). At **`128K` (`127,539 tok`)**, prefill still holds **`8,501.4 tok/s`** (only **`-11.6%`** vs `30.6K`'s `9,621.3 tok/s`) and decode holds **`104.43 tok/s`**. |
 | **High auto-compaction ceiling** | Comfortable full-context speed pushes DSH auto-compaction from `72K` up to **`208K`** on the `256K` tiers (**`448K`** on `512K`). |
 | **In-RAM multi-conversation prefix cache** | `prefix-cache-mib: 3072` keeps **`293,904 tokens`** resident in DDR4 — switching away and back to a `6,587 tok` thread resumes in **`0.44s`** (**`7.1×` faster** than cold `3.16s`). |
+
+**Live `1m`-zoom deep-context proof — `210,772 / 262,216` KV tokens (`80.4%` full, `2.28 GiB` pure-VRAM `i8` KV, `0` dropped, `116 tok/s` live / `~135` curve peak, even while desktop apps leave only `9.95 GiB` VRAM):**
+
+![Radiance Live 210K Deep-Context Decode — 116 tok/s, 0 KV dropped](screenshots/02e_radiance_128k_deep_context_english.png)
 
 ---
 
