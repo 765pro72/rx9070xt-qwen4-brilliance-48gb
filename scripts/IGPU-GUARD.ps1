@@ -15,7 +15,8 @@ if (-not $igpu) {
     Write-Host "[IGPU-GUARD] No Intel/integrated GPU detected on this system. Exiting safely without modifying registry."
     exit 0
 }
-Write-Host "[IGPU-GUARD] Detected iGPU: $($igpu.Name)"
+$igpuHasDisplay = [bool]($igpu.CurrentHorizontalResolution -gt 0)
+Write-Host "[IGPU-GUARD] Detected iGPU: $($igpu.Name) (hasDisplay=$igpuHasDisplay)"
 
 $regPath = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
 if (!(Test-Path $regPath)) {
@@ -45,7 +46,7 @@ function Set-IgpuPref([string]$exePath, [string]$procName) {
 }
 
 if ($ApplyCommonNow) {
-    $commonNames = @('chrome','msedge','Code','WeChat','QQ','AweSun','PotPlayerMini64','mpv','DeskBox','msedgewebview2')
+    $commonNames = @('msedge','Code','Antigravity','WeChat','QQ','AweSun','PotPlayerMini64','mpv','DeskBox','msedgewebview2')
     foreach ($cn in $commonNames) {
         Get-Process -Name $cn -ErrorAction SilentlyContinue | ForEach-Object {
             if ($_.Path) { $null = Set-IgpuPref $_.Path $_.ProcessName }
@@ -53,14 +54,17 @@ if ($ApplyCommonNow) {
     }
 }
 
-# In single-cable mode (display plugged into RX 9070 XT), keep DSH NEXT and Antigravity on RX 9070 XT
-# native rendering to avoid streaming-redraw cross-adapter contention; Chrome is allowed on UHD 770
-# when paired with the Douyin anti-blur script/rule.
-$whitelistNames = @('radiance','radiance-patched','BrillianceDashboard','llama-server','DSH NEXT','Antigravity','dwm','csrss','winlogon','TextInputHost','explorer','StartMenuExperienceHost','ShellExperienceHost','ShellHost','SearchHost','SystemSettings','ApplicationFrameHost','steam','steamwebhelper','comfyui','IDMan','RadeonSoftware','AMDRSSrcExt','AMDRSServ','cmd','powershell','pwsh','conhost','WindowsTerminal','DMMGamePlayer','JianyingPro','Photoshop','Adobe Premiere Pro','Magpie')
+# Keep DSH NEXT and Windows IME/shell on RX 9070 XT native rendering to avoid typing/shell lag.
+# Antigravity is offloaded to UHD 770 iGPU (frees ~1 GiB VRAM); Chrome is allowed on UHD 770.
+$whitelistNames = @('radiance','radiance-patched','BrillianceDashboard','llama-server','DSH NEXT','dwm','csrss','winlogon','TextInputHost','explorer','StartMenuExperienceHost','ShellExperienceHost','ShellHost','SearchHost','SystemSettings','ApplicationFrameHost','steam','steamwebhelper','comfyui','IDMan','RadeonSoftware','AMDRSSrcExt','AMDRSServ','cmd','powershell','pwsh','conhost','WindowsTerminal','DMMGamePlayer','JianyingPro','Photoshop','Adobe Premiere Pro','Magpie')
 
 function Test-Whitelisted([string]$name, [string]$exePath) {
     # 283 local preview only. Keep other Electron apps under the normal policy.
     if ($exePath -ieq 'G:\sc\node_modules\electron\dist\electron.exe') { return $true }
+    # In single-cable mode (display plugged into RX 9070 XT), let user Chrome stay on Windows default
+    # so it renders natively on RX 9070 XT without starving UHD 770 or dwm PCIe bandwidth; once a display
+    # is plugged into the iGPU, Chrome will automatically move to UHD 770. Keep Playwright headless locked.
+    if (-not $igpuHasDisplay -and $name -ieq 'chrome' -and $exePath -notmatch 'ms-playwright') { return $true }
     if ($whitelistNames -contains $name) { return $true }
     if ($exePath -match '\\steamapps\\|\\Games\\|^E:\\Brilliance\\|^E:\\Hy-MT3\\|^E:\\ComfyUI\\|gta6|dmm|epic|adobe|jianying|magpie|futuremark') { return $true }
     return $false

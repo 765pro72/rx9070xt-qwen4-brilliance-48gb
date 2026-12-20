@@ -1,0 +1,49 @@
+--- a/core/mem/prefix_file.cpp
++++ b/core/mem/prefix_file.cpp
+@@ -417,7 +417,12 @@ int PrefixCache::load(const std::string& path, const std::string& identity, Host
+     if (!out) return RAD_E_INVAL;
+     *out = FileStats{};
+     In in;
+-    const int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
++    int open_flags = O_RDONLY | O_NOFOLLOW | O_CLOEXEC;
++#if defined(_WIN32)
++    /* Brilliance #46: prevent CRT text-mode EOF truncation at the first 0x1A byte. */
++    open_flags |= O_BINARY;
++#endif
++    const int fd = ::open(path.c_str(), open_flags);
+     if (fd < 0) return errno == ENOENT ? RAD_E_NOTFOUND : RAD_E_IO;
+     auto cold = [&](const char* why) {
+         RAD_WARN("prefix cache: %s is not used (%s); starting cold", path.c_str(), why);
+--- a/win/os/os_win32.cpp
++++ b/win/os/os_win32.cpp
+@@ -745,13 +745,18 @@ bool owner_only_file(int fd) {
+     alignas(8) unsigned char buf[512];
+     DWORD got = 0;
+     const BOOL ok = GetTokenInformation(tok, TokenUser, buf, sizeof buf, &got);
++    alignas(8) unsigned char owner_buf[512];
++    DWORD got_owner = 0;
++    const BOOL ok_owner = GetTokenInformation(tok, TokenOwner, owner_buf, sizeof owner_buf, &got_owner);
+     CloseHandle(tok);
+     if (!ok) {
+         fail(GetLastError());
+         return false;
+     }
+     const PSID me = ((TOKEN_USER*)buf)->User.Sid;
+-    if (!owner || !EqualSid(owner, me)) return false;
++    const PSID tok_owner = ok_owner ? ((TOKEN_OWNER*)owner_buf)->Owner : nullptr;
++    /* Brilliance #46: elevated processes create files owned by TokenOwner (e.g. BUILTIN\Administrators). */
++    if (!owner || (!EqualSid(owner, me) && !(tok_owner && EqualSid(owner, tok_owner)))) return false;
+     if (!dacl) return false;   /* a null DACL grants everyone everything */
+     unsigned char sys_buf[SECURITY_MAX_SID_SIZE], ow_buf[SECURITY_MAX_SID_SIZE],
+                   co_buf[SECURITY_MAX_SID_SIZE];
+@@ -775,8 +780,8 @@ bool owner_only_file(int fd) {
+         const ACCESS_ALLOWED_ACE* a = (const ACCESS_ALLOWED_ACE*)ace;
+         if ((a->Mask & writes) == 0) continue;
+         const PSID who = (PSID)&a->SidStart;
+-        if (EqualSid(who, me) || EqualSid(who, owner) || EqualSid(who, (PSID)sys_buf) ||
+-            EqualSid(who, (PSID)ow_buf) || EqualSid(who, (PSID)co_buf))
++        if (EqualSid(who, me) || EqualSid(who, owner) || (tok_owner && EqualSid(who, tok_owner)) ||
++            EqualSid(who, (PSID)sys_buf) || EqualSid(who, (PSID)ow_buf) || EqualSid(who, (PSID)co_buf))
+             continue;
+         return false;
+     }

@@ -13,14 +13,19 @@ import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-ENGINE_VERSION = os.environ.get("BRILLIANCE_ENGINE_VERSION", "r2").strip().lower()
+ENGINE_VERSION = os.environ.get("BRILLIANCE_ENGINE_VERSION", "12.20").strip().lower()
 if ENGINE_VERSION == "12.14":
     APP_DIR = r"E:\Brilliance\app"
     RADIANCE_EXE = os.path.join(APP_DIR, "bin", "radiance-patched.exe")
     RADIANCE_HOME_VAL = f"{APP_DIR}\\share\\radiance"
     SERVER_KERNELS_VAL = None
-else:
+elif ENGINE_VERSION == "r2":
     APP_DIR = r"E:\Brilliance\app-r2"
+    RADIANCE_EXE = os.path.join(APP_DIR, "bin", "radiance.exe")
+    RADIANCE_HOME_VAL = f"{APP_DIR}\\share\\radiance-qwen4;{APP_DIR}\\share\\radiance"
+    SERVER_KERNELS_VAL = "libr4d_qwen4,libr4d,libavx,libgeneric,libref,spechub"
+else:
+    APP_DIR = r"E:\Brilliance\app-1220"
     RADIANCE_EXE = os.path.join(APP_DIR, "bin", "radiance.exe")
     RADIANCE_HOME_VAL = f"{APP_DIR}\\share\\radiance-qwen4;{APP_DIR}\\share\\radiance"
     SERVER_KERNELS_VAL = "libr4d_qwen4,libr4d,libavx,libgeneric,libref,spechub"
@@ -34,12 +39,12 @@ PROFILES = {
     "qwen4-256k-fast": {
         "config": r"E:\Brilliance\radiance-256k.yaml",
         "log": r"E:\Brilliance\router_256k.log",
-        "max_model_len": 278528,
+        "max_model_len": 327680,
     },
     "qwen4-chat": {
         "config": r"E:\Brilliance\radiance-chat-256k.yaml",
         "log": r"E:\Brilliance\router_chat_256k.log",
-        "max_model_len": 278528,
+        "max_model_len": 327680,
     },
     "qwen4-512k-long": {
         "config": r"E:\Brilliance\radiance-512k.yaml",
@@ -49,8 +54,8 @@ PROFILES = {
 }
 TIER_ORDER = ["qwen4-256k-fast", "qwen4-512k-long"]
 PHYSICAL_MAX_LEN = {
-    "qwen4-256k-fast": 262144,
-    "qwen4-chat": 262144,
+    "qwen4-256k-fast": 327680,
+    "qwen4-chat": 327680,
     "qwen4-512k-long": 524288,
 }
 VIRTUAL_THINK_TIERS = {
@@ -61,11 +66,11 @@ VIRTUAL_THINK_TIERS = {
     "qwen4-voice": "voice",
 }
 PROFILE_ALIASES = {
-    "qwen4-96k-fast": ("qwen4-256k-fast", 278528),
-    "qwen4-64k-fast": ("qwen4-256k-fast", 278528),
-    "qwen4-worker": ("qwen4-256k-fast", 278528),
-    "qwen4-96k-vision": ("qwen4-256k-fast", 278528),
-    "qwen4-chat-vision": ("qwen4-chat", 278528),
+    "qwen4-96k-fast": ("qwen4-256k-fast", 327680),
+    "qwen4-64k-fast": ("qwen4-256k-fast", 327680),
+    "qwen4-worker": ("qwen4-256k-fast", 327680),
+    "qwen4-96k-vision": ("qwen4-256k-fast", 327680),
+    "qwen4-chat-vision": ("qwen4-chat", 327680),
 }
 DEFAULT_PROFILE = "qwen4-256k-fast"
 VISION_PROFILE = "qwen4-256k-fast"
@@ -200,8 +205,8 @@ def compute_dynamic_headroom(vram_snap, retry_bump_mib=0):
     tot = float((vram_snap or {}).get("total_other_mib", 0.0))
     if vol < 100.0 and tot < 500.0:
         base = 512
-    elif vol < 200.0 and tot < 1100.0:
-        base = 768
+    elif vol < 200.0 and tot < 1550.0:
+        base = 640
     elif vol < 1200.0 and tot < 2400.0:
         base = 896
     else:
@@ -781,15 +786,29 @@ class BackendManager:
     def stop_locked(self):
         if self.proc is not None:
             print(f"[router] Stopping {self.active_profile} (pid={self.proc.pid})...", flush=True)
-            try:
-                self.proc.terminate()
-                self.proc.wait(timeout=8)
-            except Exception:
+            stopped = False
+            if os.name == "nt":
                 try:
-                    self.proc.kill()
-                    self.proc.wait(timeout=5)
+                    subprocess.run(
+                        [RADIANCE_EXE, "--send-ctrl-break", str(self.proc.pid)],
+                        capture_output=True,
+                        timeout=5,
+                        creationflags=subprocess.CREATE_NO_WINDOW,
+                    )
+                    self.proc.wait(timeout=15)
+                    stopped = True
+                except Exception as e:
+                    print(f"[router] Graceful Ctrl-Break failed ({e}), falling back to terminate", flush=True)
+            if not stopped:
+                try:
+                    self.proc.terminate()
+                    self.proc.wait(timeout=8)
                 except Exception:
-                    pass
+                    try:
+                        self.proc.kill()
+                        self.proc.wait(timeout=5)
+                    except Exception:
+                        pass
             self.proc = None
         if self.log_fp is not None:
             try:
@@ -932,7 +951,7 @@ class BackendManager:
                         env=env,
                         stdout=self.log_fp,
                         stderr=subprocess.STDOUT,
-                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+                        creationflags=(subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == "nt" else 0,
                     )
                     self.job.assign(self.proc)
                     _apply_windows_affinity_priority(self.proc)

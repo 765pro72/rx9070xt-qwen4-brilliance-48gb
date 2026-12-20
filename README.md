@@ -1,6 +1,6 @@
-﻿# RX 9070 XT 16GB + 48GB RAM + Brilliance `v2026.12.18-r2` (Qwen4-35B-A3B)
+﻿# RX 9070 XT 16GB + 48GB RAM + Brilliance `v2026.12.20` (Qwen4-35B-A3B)
 
-> **Windows 11 Local LLM Engineering Showcase** — Pushing a single **AMD Radeon RX 9070 XT 16GB (`gfx1201`)** + **48GB DDR4-3600** + **i5-14600K** running **Qwen4-35B-A3B Unbound v1.4 (`IQ4R-V4` + `DFlash2`)** to **`392 tok/s` live mid-decode (`>400 tok/s` peak)**, **`~328 tok/s` sustained over 8,192 tokens**, **`10.05 ms/step`** best step latency (`11.94 ms` live), **`9,621 tok/s`** 30K cold prefill, and **256K / 512K pure-VRAM `i8` KV cache** with **0 warnings** and **0 intelligence loss**.
+> **Windows 11 Local LLM Engineering Showcase** — Pushing a single **AMD Radeon RX 9070 XT 16GB (`gfx1201`)** + **48GB DDR4-3600** + **i5-14600K** running **Qwen4-35B-A3B Unbound v1.4 (`IQ4R-V4` + `DFlash2`)** to **`494.51 tok/s` sustained** structured code (`495.68 tok/s` at `576 MiB`), **`438.95 tok/s` sustained** real Python REST API code (`1536 tok`), **`9.02 ms/step`** best step latency (`adaptive`; `12.70 ms` `fixed-7`), **`9,621 tok/s`** 30K cold prefill, **`392,460`-token (`~392K`) live deep-context** (`7,358 tok/s` prefill in `53.34s`, **`117.8 tok/s`** decode, `5.48 GiB` pure-VRAM `i8` KV, `0` dropped), and **working cross-restart `--prefix-cache-save` persistence** (`123.80 MiB` reloaded in **`0.1 s`** via our self-compiled **Issue #46** patch!) — all with **0 warnings** and **0 intelligence loss**.
 >
 > *(Looking for the earlier 32GB-RAM + `12.14` C++ patch archive? See [qwen4-16g-win-agent-deploy](https://github.com/765pro72/qwen4-16g-win-agent-deploy).)*
 
@@ -21,7 +21,7 @@
 | **CPU** | Intel Core i5-14600K (Qwen4 pinned to 6 P-cores `0x555`, `AboveNormal`) |
 | **RAM** | 47.72 GiB DDR4-3600 (4× genuine Micron 8Gb Rev.E C9, symmetric 24G+24G dual-channel) |
 | **OS** | Windows 11 Enterprise 26H2 (Build 26300), MPO disabled (`OverlayTestMode=5`) |
-| **Engine** | [Brilliance](https://github.com/adamczhang/Brilliance) `v2026.12.18-r2` (`libr4d_qwen4`, `BRILLIANCE_COPY_KERNELS=1`, `BRILLIANCE_EVENT_SPIN=1`, `BRILLIANCE_PRIORITY=above`) |
+| **Engine** | [Brilliance](https://github.com/adamczhang/Brilliance) `v2026.12.20` (Radiance `2.11.0`, ABI `52`, FFmpeg `libavformat 62.12.103`, + our Issue #46 C++ patch, `libr4d_qwen4`, `BRILLIANCE_COPY_KERNELS=1`, `BRILLIANCE_EVENT_SPIN=1`, `BRILLIANCE_PRIORITY=above`) |
 | **Models** | `Qwen4-35B-A3B` Unbound v1.4 (`IQ4R-V4` + `DFlash2`) & OpenUncensored (`qwen4-chat`) |
 
 ---
@@ -82,15 +82,33 @@ All completed variants passed greedy output match (`True`). Only zero-loss winne
 
 ---
 
+## `v2026.12.20` Upgrades & Engineering Breakthroughs
+
+1. **Issue #46 Self-Compiled Fix & Graceful `Ctrl-Break` Persistence** ([`patches/issue46_windows_prefix_cache.patch`](patches/issue46_windows_prefix_cache.patch)):
+   - Patched both Windows bugs in `v2026.12.20` (`core/mem/prefix_file.cpp` adds `O_BINARY` under `_WIN32` to prevent `0x1A` text-mode EOF truncation; `win/os/os_win32.cpp` queries `TokenOwner` alongside `TokenUser` in `owner_only_file()` so elevated Administrator processes accept files owned by `BUILTIN\Administrators`).
+   - Wired `CREATE_NEW_PROCESS_GROUP` + `radiance.exe --send-ctrl-break <pid>` into `scripts/brilliance_router.py` so model swaps / unloads cleanly flush `.radcache` to disk.
+   - **Verified end-to-end**: cold `4,140 tok` prompt (`1.045s`) → graceful shutdown saved `129,808,545` B (`123.80 MiB`) → full process restart reloaded **`1,042 entries (4,168 tokens), 2 snapshots, 1 session in 0.1 s`** (`0` warnings, `0` io errors) → very first post-restart request hit **`cached_tokens: 4,096` (`98.9%`)**. Patch posted upstream to [Issue #46](https://github.com/adamczhang/Brilliance/issues/46#issuecomment-7889188695).
+2. **Dual-Profile `draft-depth` Specialization** (warm-vs-warm A/B on `v2026.12.20`, `0` loss):
+   - **`qwen4-256k-fast` & `qwen4-512k-long` (Unbound v1.4, coding/agent workhorse)** → `draft-depth: fixed` (`+42.3%` pure code `239.6 → 341.1 tok/s` heavy desktop; **`438.95 tok/s`** pure code / **`494.51 tok/s`** structured code clean desktop, `4,010` VRAM experts, `640 MiB` headroom, `0` warnings).
+   - **`qwen4-chat` (OpenUncensored, creative/thinking/SVG)** → `draft-depth: adaptive` (`stop: 0.65`, `+19.6%` faster creative thinking `212.6` vs `177.8 tok/s`, **`9.07 ms`** best step).
+3. **`320K` (`327,680`) Pure-VRAM Elastic KV Tier + `vision-tower-placement: disk`**:
+   - Upgraded `qwen4-256k-fast` and `qwen4-chat` to **`327,680` physical KV** (`3.48 GiB` pure-VRAM `i8` KV; **`3.33 GiB` / `2,240` slots lent back to hot experts** on short prompts → **`436.64 / 488.31 tok/s`** with zero regression!).
+   - Set `vision-tower-placement: disk` across all 3 profiles (saves `852 MiB` pinned host RAM).
+   - **Bonus `392K` live proof**: `392,460`-token prompt auto-scaled to `512K`, cold-prefilled in **`53.34s` (`7,358 tok/s`)**, and still decoded at **`117.8 tok/s`** (`5.48 GiB` pure-VRAM `i8` KV, `0` dropped).
+4. **`--replace-draft` `+5 ms/step` Mystery Solved**:
+   - `profile-ops: true` proved `0 ms` DFlash2 GPU overhead (`3–5 us/op`). The entire penalty was **cold OS page cache** on the `20.48 GiB` `blk.1.ple_ngram.weight` inside freshly written 42 GB containers (`9.52 ms/call` cold → **`0.024 ms/call`** warm, **400×** speedup; warm parity **`9.02` vs `9.04 ms`**).
+
+---
+
 ## Clean 3-Tier Architecture (Native Vision, Zero Disk KV Swap)
 
-| Profile ID | Model | Physical KV | Auto-Compact (DSH) | Vision |
-| --- | --- | --- | --- | --- |
-| `qwen4-256k-fast` (default) | Unbound v1.4 (`IQ4R-V4` + `DFlash2`) | `262,144` `i8` pure-VRAM | **`208K`** (`contextWindow: 278528`) | Native (`mm-max-patches: 4096`) |
-| `qwen4-chat` | OpenUncensored (`IQ4R-V4` + `DFlash2`) | `262,144` `i8` pure-VRAM | **`208K`** (`contextWindow: 278528`) | Native (`mm-max-patches: 4096`) |
-| `qwen4-512k-long` | Unbound v1.4 (`IQ4R-V4` + `DFlash2`) | `524,288` `i8` pure-VRAM | **`448K`** (`contextWindow: 524288`) | Native (`mm-max-patches: 4096`) |
+| Profile ID | Model | Physical KV | Draft Depth | Auto-Compact (DSH) | Vision |
+| --- | --- | --- | --- | --- | --- |
+| `qwen4-256k-fast` (default) | Unbound v1.4 (`IQ4R-V4` + `DFlash2`) | `327,680` (`320K`) `i8` pure-VRAM | `fixed` (7) | **`256K`** (`contextWindow: 327680`) | Native (`disk`, `4096` patches) |
+| `qwen4-chat` | OpenUncensored (`IQ4R-V4` + `DFlash2`) | `327,680` (`320K`) `i8` pure-VRAM | `adaptive` (`0.65`) | **`256K`** (`contextWindow: 327680`) | Native (`disk`, `4096` patches) |
+| `qwen4-512k-long` | Unbound v1.4 (`IQ4R-V4` + `DFlash2`) | `524,288` (`512K`) `i8` pure-VRAM | `fixed` (7) | **`448K`** (`contextWindow: 524288`) | Native (`disk`, `4096` patches) |
 
-> **DSH NEXT compaction formula**: `trigger = floor(min(contextWindow * 0.8, contextWindow - 65536))` — setting `contextWindow: 278528` triggers compaction cleanly at **`212,992` (`208K`)**, leaving `48K` output headroom inside the physical `262,144` KV cache (`524288` triggers at `458,752` = `448K`).
+> **DSH NEXT compaction formula**: `trigger = floor(min(contextWindow * 0.8, contextWindow - 65536))` — setting `contextWindow: 327680` triggers compaction cleanly at **`262,144` (`256K`)**, leaving `64K` headroom inside the physical `327,680` KV cache (`524288` triggers at `458,752` = `448K`).
 
 ---
 
@@ -101,8 +119,8 @@ All completed variants passed greedy output match (`True`). Only zero-loss winne
 ![Upstream Acceptance on Issue #42](screenshots/05_upstream_issue42_accepted.png)
 
 - **[Issue #39](https://github.com/adamczhang/Brilliance/issues/39#issuecomment-7883271938)**: Posted `RX 9070 XT` + `48GB` + `Adrenalin 26.12.1` + `v2026.12.18-r2` control data point (0 `hipError`, 0 `0xD1` BSODs).
-- **[Issue #46](https://github.com/adamczhang/Brilliance/issues/46)**: Found and reported two Windows bugs blocking `--prefix-cache-save` reload:
-  1. `win/os/os_win32.cpp:713` (`owner_only_file`): elevated Administrator files default to `BUILTIN\Administrators`, failing `EqualSid(owner, TokenUser)`.
+- **[Issue #46](https://github.com/adamczhang/Brilliance/issues/46)** *(Self-patched & verified on `v2026.12.20`! [Patch + logs posted](https://github.com/adamczhang/Brilliance/issues/46#issuecomment-7889188695))*: Fixed two Windows bugs blocking `--prefix-cache-save` reload:
+  1. `win/os/os_win32.cpp:745` (`owner_only_file`): elevated Administrator files default to `BUILTIN\Administrators` (`TokenOwner`), failing `EqualSid(owner, TokenUser)`.
   2. `core/mem/prefix_file.cpp:420`: `::open()` omits `O_BINARY` on Windows, hitting premature EOF on `0x1A` inside binary KV cache files.
 
 ## Bonus: Native Windows ROCm 7.2.1 Anime Generation (ComfyUI)
@@ -113,9 +131,10 @@ See [`docs/COMFYUI_ROCM721_9070XT.md`](docs/COMFYUI_ROCM721_9070XT.md) for our u
 
 ## Repository Contents
 
-- [`configs/`](configs/) — Verified `radiance-256k.yaml`, `radiance-chat-256k.yaml`, `radiance-512k.yaml`
-- [`scripts/brilliance_router.py`](scripts/brilliance_router.py) — Auto-swap router with dynamic VRAM headroom, 48GB host budget, P-core pinning, game auto-yield & Chinese dashboard
-- [`scripts/IGPU-GUARD.ps1`](scripts/IGPU-GUARD.ps1) — Auto-locks heavy non-whitelisted apps to Intel iGPU (keeps IME/shell/Antigravity native on RX 9070 XT)
+- [`configs/`](configs/) — Verified `radiance-256k.yaml` (`320K`, `fixed`), `radiance-chat-256k.yaml` (`320K`, `adaptive`), `radiance-512k.yaml` (`512K`, `fixed`)
+- [`patches/`](patches/) — Verified `issue46_windows_prefix_cache.patch` (`v2026.12.20` C++ fix for cross-restart `.radcache` persistence)
+- [`scripts/brilliance_router.py`](scripts/brilliance_router.py) — Auto-swap router with `v2026.12.20` support, graceful `Ctrl-Break` `.radcache` flush, dynamic VRAM headroom (`640 MiB` clean desktop), 48GB host budget, P-core pinning, game auto-yield & Chinese dashboard
+- [`scripts/IGPU-GUARD.ps1`](scripts/IGPU-GUARD.ps1) — Smart display-aware GPU preference guard (auto-follows UHD 770 when display cable moves to motherboard)
 - [`scripts/START-BRILLIANCE.bat`](scripts/START-BRILLIANCE.bat) & [`scripts/run_igpu_guard_silent.vbs`](scripts/run_igpu_guard_silent.vbs) — Clean launcher & zero-flash silent logon wrapper
 - [`screenshots/`](screenshots/) — Live control dashboard & Radiance telemetry screenshots
 
@@ -123,8 +142,8 @@ See [`docs/COMFYUI_ROCM721_9070XT.md`](docs/COMFYUI_ROCM721_9070XT.md) for our u
 
 ## 中文速览
 
-单卡 **RX 9070 XT 16GB + 48GB DDR4-3600 + Win11 + Brilliance `v2026.12.18-r2`** 实战优化总结：
-- **速度跃迁**：骑车鹈鹕 SVG 从最初 `47.9 tok/s` (`87s`) 一路优化到 **`272.7 tok/s` (`14.09s`)**，单步最好 **`10.05 ms`**；8,192 tok 长代码实测实时解码 **`392 tok/s`（曲线破 `400`，全程均速 `~328 tok/s`）**，30.6K 冷预填充 **`9,621.3 tok/s`**，重桌面 `9.95 GiB` 下实跑 **`210K`（`210,772 / 262,216`）深上下文仍稳 `116 tok/s` 实时（峰值 `~135`，`0` dropped）**。
-- **架构升级**：全系升级为 **256K / 512K 纯显存 `i8 KV` + 原生视觉**，自动压缩线从 `72K` 拉高到 **`208K`**（`512K` 档 `448K`），并开启 **`3.00 GiB` 内存多对话前缀缓存**（切回旧对话 `3.16s → 0.44s`）。
-- **零降智验证**：5 组 A/B 实测证明当前配置本身就是综合最优（保留 `I mover` 动态借调 + `DFlash2` 耦合无损验证）。
+单卡 **RX 9070 XT 16GB + 48GB DDR4-3600 + Win11 + Brilliance `v2026.12.20`（自编译修复 Issue #46）** 实战优化总结：
+- **速度跃迁**：骑车鹈鹕 SVG 从最初 `47.9 tok/s` (`87s`) 一路优化到 **`272.7 tok/s` (`14.09s`)**，单步最好 **`9.02 ms`**（`adaptive`）/ **`12.70 ms`**（`fixed`）；`v2026.12.20` 干净桌面（`640 MiB` 余量、`4,010` 热专家、`0` 警告）持续实测 **规整结构化代码 `494.51 tok/s`（`576 MiB` 下 `495.68 tok/s`）**、**普通纯代码 `438.95 tok/s`**、**深度思考写复杂代码 `188.7–201.5 tok/s`**；**`392,460` token（近 40 万字）冷读 `53.34s`（`7,358 tok/s`）后仍稳 `117.8 tok/s`**。
+- **架构与持久化升级**：主力档无损升级至 **`320K`（`327,680`）纯显存弹性 `i8 KV`**（`256K` 自动压，短对话借回 `3.33 GiB` 零掉速），全系 `vision-tower-placement: disk` 省出 `852 MiB` 锁定内存；自编译修复 **Issue #46**（`O_BINARY` + `TokenOwner`）并接入优雅 `Ctrl-Break` 退出存盘，实测重启后端 **`0.1 s` 恢复 `123.80 MiB` 前缀缓存（`4096 / 4140` 首条直接命中）**。
+- **双模型分工 & 谜案破案**：`Unbound v1.4`（写代码/干活）配 `draft-depth: fixed`（纯代码 **`+42.3%`**），`OpenUncensored`（思考/创意/画画）配 `draft-depth: adaptive`（创意 **`+19.6%`**）；`profile-ops` 证实 `--replace-draft` 本身 **0 ms GPU 额外开销**，此前慢 `5 ms/step` 全是新文件 `20.48 GiB` `ple_ngram` 冷盘缺页所致（热缓存后暴降 **400×**）。
 

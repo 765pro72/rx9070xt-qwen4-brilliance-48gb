@@ -27,15 +27,13 @@ models:
     num-speculative-tokens: 7
     draft-window: fixed
     draft-coupling: on
-    draft-depth: adaptive
-    draft-depth-min: 2
-    draft-depth-stop: 0.65
+    draft-depth: fixed
     draft-suffix: on
     draft-suffix-max: 7
     draft-hybrid: on
     expert-profile: E:/Brilliance/expert_stats_unbound_v14.json
     expert-pin-top: 0.10
     expert-stats: E:/Brilliance/expert_stats_user.json
-    vision-tower-placement: ram
+    vision-tower-placement: disk
     mm-max-patches: 4096
     ngram-placement: disk
