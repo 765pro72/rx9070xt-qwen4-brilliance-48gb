@@ -48,6 +48,20 @@ Peak verified runs on `v2026.12.18-r2` + 48GB DDR4-3600:
 
 ---
 
+## Why Deep Context (128K–512K) Never Collapses
+
+Most 16GB local deployments look fast at 4K–8K tokens, then collapse to single-digit `tok/s` (or OOM) as soon as KV cache spills to system RAM or SSD. This build avoids that cliff by design:
+
+| Mechanism | Concrete Effect (Measured) |
+| --- | --- |
+| **Pure-VRAM `i8` KV cache** | **`2.81 GiB`** for `256K` (`5.48 GiB` for `512K`) lives **100% inside RX 9070 XT VRAM** — **0 KV paging, 0 SSD swap**. |
+| **Elastic `I mover` borrowing** | At shallow context, idle KV slots (**`2.66 GiB`**) + activation arena (**`1.34 GiB`**) are dynamically lent to hot MoE experts (`6,330 / 10,230` VRAM experts = `9.40 GiB` → **`392 tok/s` live / `>400` peak**). As context grows, slots return cleanly without spilling KV. |
+| **Hybrid linear attention (DeltaNet) + zero-copy pinned experts** | **`RAM store 0 B`**, **`0 B` disk** (`weights-disk-tier: false`). At **`128K` (`127,539 tok`)**, prefill still holds **`8,501.4 tok/s`** (only **`-11.6%`** vs `30.6K`'s `9,621.3 tok/s`) and decode holds **`104.43 tok/s`**. |
+| **High auto-compaction ceiling** | Comfortable full-context speed pushes DSH auto-compaction from `72K` up to **`208K`** on the `256K` tiers (**`448K`** on `512K`). |
+| **In-RAM multi-conversation prefix cache** | `prefix-cache-mib: 3072` keeps **`293,904 tokens`** resident in DDR4 — switching away and back to a `6,587 tok` thread resumes in **`0.44s`** (**`7.1×` faster** than cold `3.16s`). |
+
+---
+
 ## 5-Variant Zero-Loss A/B Sweep (`qwen4-256k-fast`)
 
 All completed variants passed greedy output match (`True`). Only zero-loss winners were kept:
